@@ -4,6 +4,12 @@ members = [
     "contracts/escrow",
 ]
 
+# soroban-env-common v20.3.0 pins ethnum = "=1.5.0", which fails to compile on
+# current stable Rust (its `TryFromIntError` transmute assumes a zero-sized
+# layout that no longer holds). See vendor/ethnum-1.5.0/PATCH.md.
+[patch.crates-io]
+ethnum = { path = "vendor/ethnum-1.5.0" }
+
 [profile.release]
 opt-level = "z"
 overflow-checks = true
