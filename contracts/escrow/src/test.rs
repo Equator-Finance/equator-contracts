@@ -1,8 +1,8 @@
 #![cfg(test)]
 
 use super::*;
-use soroban_sdk::testutils::{Address as _, Ledger as _};
-use soroban_sdk::{token, Address, Env, String};
+use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
+use soroban_sdk::{symbol_short, token, Address, Env, IntoVal, String};
 use crate::types::ContractStatus;
 
 #[test]
@@ -59,6 +59,15 @@ fn test_full_ndf_lifecycle() {
     let fwd = client.get_forward(&id).unwrap();
     assert_eq!(fwd.status, ContractStatus::Active);
 
+    // Assert `activated` event was emitted for off-chain indexers
+    let activated_events = env.events().all();
+    let (activated_contract_id, activated_topics, _) = activated_events.last().unwrap();
+    assert_eq!(activated_contract_id, contract_id);
+    assert_eq!(
+        activated_topics,
+        (symbol_short!("activated"), id).into_val(&env)
+    );
+
     // 3. Fast-forward ledger time to maturity
     env.ledger().with_mut(|li| li.timestamp = maturity_time + 1);
 
@@ -73,4 +82,13 @@ fn test_full_ndf_lifecycle() {
     // Assert that contract balance is drained back to parties
     assert_eq!(token_client.balance(&contract_id), 0);
     assert!(token_client.balance(&importer) > initial_balance - importer_margin);
+
+    // Assert `settled` event was emitted for off-chain indexers
+    let settled_events = env.events().all();
+    let (settled_contract_id, settled_topics, _) = settled_events.last().unwrap();
+    assert_eq!(settled_contract_id, contract_id);
+    assert_eq!(
+        settled_topics,
+        (symbol_short!("settled"), id).into_val(&env)
+    );
 }

@@ -23,5 +23,8 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
 
+      - name: Run contract unit tests
+        run: cargo test --workspace
+
       - name: Build Soroban WASM target
         run: cargo build --target wasm32-unknown-unknown --release

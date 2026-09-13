@@ -95,6 +95,9 @@ impl EquatorEscrowContract {
         // Lock desk's USDC margin
         let token_client = token::Client::new(&env, &forward.usdc_token);
         token_client.transfer(&market_maker, &env.current_contract_address(), &market_maker_margin);
+
+        // Notify off-chain indexers that the forward is now Active
+        env.events().publish((symbol_short!("activated"), contract_id), forward);
     }
 
     /// Settle forward contract at maturity using the oracle exchange rate
@@ -150,6 +153,9 @@ impl EquatorEscrowContract {
         if payout_desk > 0 {
             token_client.transfer(&env.current_contract_address(), &forward.market_maker, &payout_desk);
         }
+
+        // Notify off-chain indexers that the forward has Settled
+        env.events().publish((symbol_short!("settled"), contract_id), forward);
     }
 
     /// Cancel un-matched contract before funding and refund Importer margin
