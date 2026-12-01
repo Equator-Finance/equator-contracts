@@ -56,6 +56,46 @@ Soroban uses 3 distinct storage lifetimes. `equator-contracts` optimizes gas and
 
 ---
 
+## 📒 Escrow Contract Reference (`contracts/escrow`)
+
+### Events (for indexers)
+
+Every state transition publishes one event. The topic is `(Symbol, contract_id: u64)` and the data is the full `ForwardContract` after the transition, so one decoder handles all four events.
+
+| Topic symbol | Emitted by | `status` in the data |
+| --- | --- | --- |
+| `created` | `create_forward` | `Created` |
+| `activated` | `fund_desk_margin` | `Active` |
+| `settled` | `settle_forward` | `Settled` (with `settlement_rate`, `payout_importer`, `payout_desk`) |
+| `cancelled` | `cancel_forward` | `Cancelled` (the importer margin has been refunded) |
+
+### Settlement math and rounding
+
+`P&L delta = notional_usd * (settlement_rate - strike_rate) / strike_rate`. The importer receives `importer_margin + delta`, clamped to `[0, total collateral]`. The desk receives the rest, so the two payouts always add up to the collateral held.
+
+* **Rounding:** the delta is rounded toward negative infinity (floor) for both gains and losses. The importer's share is never rounded up, and the remainder (at most 1 stroop) goes to the desk.
+* **Bounds:** `create_forward` requires `0 < notional_usd <= 10^18` stroops and `0 < strike_rate <= 10^18`. `settle_forward` rejects a settlement rate of 0 or outside `[strike / 10, strike * 10]`. Within these bounds the intermediate product cannot overflow an `i128`, and checked arithmetic is used as a backstop.
+
+### Storage TTL and restoring archived entries
+
+Persistent entries are archived when their TTL lapses. The escrow contract extends:
+
+* each forward, and the contract instance, to cover maturity plus 30 days, on every read or write of that forward (settled and cancelled forwards keep 30 days, for indexers);
+* the forward counter, on every `create_forward`;
+* the contract instance by at least 30 days on every call.
+
+Extensions are capped at the network's maximum TTL. An entry is only topped up when it has less than a day of its target left. A forward whose maturity is further away than the maximum TTL must be touched (for example with `get_forward` in a submitted transaction) before its TTL runs out.
+
+The contract cannot extend entries it does not own, such as the escrow's USDC balance in the token contract (which the token contract keeps for 30 days after each use). If an entry was archived, restore it before invoking. `stellar contract invoke` simulates the call, detects archived entries and submits a `RestoreFootprint` operation first. To restore manually:
+
+```bash
+stellar contract restore --id <ESCROW_CONTRACT_ID> --key-xdr <ENTRY_KEY_XDR> --network testnet --source <ACCOUNT>
+```
+
+Then retry the call. Restoring only pays rent; it does not change the entry's data.
+
+---
+
 ## 🛠 Project Structure (Target)
 
 ```text
