@@ -333,3 +333,38 @@ fn test_settle_at_max_notional_does_not_overflow() {
     assert_eq!((fwd.payout_importer, fwd.payout_desk), (2 * MARGIN, 0));
 }
 
+
+/// Ledger sequence until which the escrow's entry under `key` stays live, read
+/// from the ledger snapshot. The SDK 20 test host does not archive expired
+/// entries, so TTLs are asserted directly rather than by letting them lapse.
+fn escrow_live_until(s: &Setup, key: &soroban_sdk::xdr::ScVal) -> u32 {
+    use soroban_sdk::xdr::{LedgerKey, ScAddress};
+    let escrow = ScAddress::try_from(&s.escrow).unwrap();
+    s.env
+        .to_snapshot()
+        .ledger
+        .ledger_entries
+        .into_iter()
+        .find_map(|(k, (_, live_until))| match *k {
+            LedgerKey::ContractData(cd) if cd.contract == escrow && &cd.key == key => live_until,
+            _ => None,
+        })
+        .expect("escrow ledger entry not found")
+}
+
+#[test]
+fn test_forward_and_instance_ttl_cover_maturity_plus_buffer() {
+    use soroban_sdk::xdr::ScVal;
+    let s = setup();
+    let id = create(&s, NOTIONAL, STRIKE, NINETY_DAYS);
+    s.client.fund_desk_margin(&id, &s.desk, &MARGIN);
+
+    let seq = s.env.ledger().sequence();
+    let maturity_ledgers = (NINETY_DAYS / 5) as u32;
+    let buffer = 30 * 17_280;
+    let max_ttl = s.env.ledger().get().max_entry_ttl - 1;
+    let expected = seq + (maturity_ledgers + buffer).min(max_ttl);
+
+    assert!(escrow_live_until(&s, &ScVal::U64(id)) >= expected);
+    assert!(escrow_live_until(&s, &ScVal::LedgerKeyContractInstance) >= expected);
+}
