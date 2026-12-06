@@ -32,3 +32,14 @@ pub struct ForwardContract {
     pub status: ContractStatus,
     pub rehypothecation_enabled: bool,
 }
+
+/// Keys for contract-wide configuration kept in instance storage.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DataKey {
+    Admin,
+    UsdcToken,
+    Oracle,
+    /// Allowlisted currency pair, e.g. "NGN/USD".
+    Pair(String),
+}

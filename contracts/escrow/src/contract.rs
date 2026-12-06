@@ -1,5 +1,5 @@
 use soroban_sdk::{contract, contractimpl, symbol_short, token, Address, Env, String, Symbol};
-use crate::types::{ContractStatus, ForwardContract};
+use crate::types::{ContractStatus, DataKey, ForwardContract};
 
 const COUNTER_KEY: Symbol = symbol_short!("COUNTER");
 
@@ -35,12 +35,72 @@ pub struct EquatorEscrowContract;
 
 #[contractimpl]
 impl EquatorEscrowContract {
-    /// Initialize a new NDF forward contract and deposit Importer margin
+    /// Constructor: runs exactly once, atomically with deployment, and stores
+    /// the admin, the allowlisted USDC token and the oracle. Because it is part
+    /// of the deploy transaction, nobody can front-run the setup, and the host
+    /// rejects any later call to `__constructor`.
+    pub fn __constructor(env: Env, admin: Address, usdc_token: Address, oracle: Address) {
+        let storage = env.storage().instance();
+        assert!(!storage.has(&DataKey::Admin), "Already initialized");
+
+        storage.set(&DataKey::Admin, &admin);
+        storage.set(&DataKey::UsdcToken, &usdc_token);
+        storage.set(&DataKey::Oracle, &oracle);
+        extend_instance_ttl(&env);
+
+        env.events().publish((symbol_short!("init"),), (admin, usdc_token, oracle));
+    }
+
+    /// Admin-only: replace the oracle that is allowed to settle forwards.
+    pub fn set_oracle(env: Env, oracle: Address) {
+        require_admin(&env);
+        env.storage().instance().set(&DataKey::Oracle, &oracle);
+        extend_instance_ttl(&env);
+        env.events().publish((symbol_short!("oracle"),), oracle);
+    }
+
+    /// Admin-only: add (`supported = true`) or remove a currency pair from the allowlist.
+    pub fn set_currency_pair(env: Env, currency_pair: String, supported: bool) {
+        require_admin(&env);
+        let key = DataKey::Pair(currency_pair.clone());
+        if supported {
+            env.storage().instance().set(&key, &true);
+        } else {
+            env.storage().instance().remove(&key);
+        }
+        extend_instance_ttl(&env);
+        env.events().publish((symbol_short!("pair"), currency_pair), supported);
+    }
+
+    /// Admin-only: hand the admin role to a new address.
+    pub fn set_admin(env: Env, new_admin: Address) {
+        require_admin(&env);
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        extend_instance_ttl(&env);
+        env.events().publish((symbol_short!("admin"),), new_admin);
+    }
+
+    pub fn get_admin(env: Env) -> Address {
+        read_config(&env, &DataKey::Admin)
+    }
+
+    pub fn get_usdc_token(env: Env) -> Address {
+        read_config(&env, &DataKey::UsdcToken)
+    }
+
+    pub fn get_oracle(env: Env) -> Address {
+        read_config(&env, &DataKey::Oracle)
+    }
+
+    pub fn is_supported_pair(env: Env, currency_pair: String) -> bool {
+        env.storage().instance().has(&DataKey::Pair(currency_pair))
+    }
+
+    /// Initialize a new NDF forward contract and deposit Importer margin.
+    /// The USDC token and oracle come from the contract configuration.
     pub fn create_forward(
         env: Env,
         importer: Address,
-        usdc_token: Address,
-        oracle_address: Address,
         currency_pair: String,
         notional_usd: i128,
         strike_rate: u128,
@@ -50,7 +110,14 @@ impl EquatorEscrowContract {
         importer.require_auth();
         extend_instance_ttl(&env);
 
+        let usdc_token: Address = read_config(&env, &DataKey::UsdcToken);
+        let oracle_address: Address = read_config(&env, &DataKey::Oracle);
+
         // Parameter & Sanity Validations
+        assert!(
+            env.storage().instance().has(&DataKey::Pair(currency_pair.clone())),
+            "Unsupported currency pair"
+        );
         check_forward_terms(notional_usd, strike_rate);
         assert!(importer_margin > 0, "Importer margin must be positive");
         assert!(
@@ -140,8 +207,10 @@ impl EquatorEscrowContract {
         extend_instance_ttl(&env);
         let mut forward = load_forward(&env, contract_id);
 
-        // Require oracle authorization to prevent unauthorized rate manipulation
-        forward.oracle_address.require_auth();
+        // Require the currently configured oracle, so the admin can rotate a
+        // compromised oracle without stranding live forwards.
+        let oracle: Address = read_config(&env, &DataKey::Oracle);
+        oracle.require_auth();
 
         assert_eq!(forward.status, ContractStatus::Active, "Contract is not Active");
         assert!(
@@ -260,6 +329,15 @@ pub fn settlement_payouts(
         .checked_add(payout_delta)
         .map_or(if payout_delta < 0 { 0 } else { total_collateral }, |r| r.clamp(0, total_collateral));
     (payout_importer, total_collateral - payout_importer)
+}
+
+fn read_config<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(env: &Env, key: &DataKey) -> V {
+    env.storage().instance().get(key).expect("Not initialized")
+}
+
+fn require_admin(env: &Env) {
+    let admin: Address = read_config(env, &DataKey::Admin);
+    admin.require_auth();
 }
 
 fn extend_instance_ttl(env: &Env) {

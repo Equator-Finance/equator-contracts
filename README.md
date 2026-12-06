@@ -69,6 +69,29 @@ Every state transition publishes one event. The topic is `(Symbol, contract_id: 
 | `settled` | `settle_forward` | `Settled` (with `settlement_rate`, `payout_importer`, `payout_desk`) |
 | `cancelled` | `cancel_forward` | `Cancelled` (the importer margin has been refunded) |
 
+### Configuration (admin)
+
+The contract is configured by its constructor, `__constructor(admin, usdc_token, oracle)`, which runs exactly once as part of the deploy transaction and stores the values in instance storage. Because setup is atomic with deployment, it cannot be front-run, and the host rejects any later call to `__constructor`. `create_forward` reads the USDC token and the oracle from this configuration instead of taking them as arguments, and rejects any `currency_pair` that is not allowlisted. `settle_forward` requires the currently configured oracle, so rotating the oracle also applies to forwards created before the rotation.
+
+Deploy with the constructor arguments, then allowlist at least one pair (no pair is allowlisted by default, so `create_forward` fails until one is):
+
+```bash
+stellar contract deploy --wasm target/wasm32v1-none/release/equator_escrow.wasm \
+  --source <deployer> --network testnet \
+  -- --admin <ADMIN> --usdc_token <USDC_SAC> --oracle <ORACLE>
+stellar contract invoke --id <ESCROW> --source <ADMIN> --network testnet \
+  -- set_currency_pair --currency_pair NGN/USD --supported true
+```
+
+| Function | Auth | Event topic | Event data |
+| --- | --- | --- | --- |
+| `__constructor(admin, usdc_token, oracle)` | none (deploy only) | `(init,)` | `(admin, usdc_token, oracle)` |
+| `set_oracle(oracle)` | admin | `(oracle,)` | `oracle` |
+| `set_currency_pair(pair, supported)` | admin | `(pair, pair)` | `supported: bool` |
+| `set_admin(new_admin)` | admin | `(admin,)` | `new_admin` |
+
+Read-only: `get_admin`, `get_usdc_token`, `get_oracle`, `is_supported_pair(pair)`. Indexers should only decode events whose first topic is one of the four lifecycle symbols above as `ForwardContract`.
+
 ### Settlement math and rounding
 
 `P&L delta = notional_usd * (settlement_rate - strike_rate) / strike_rate`. The importer receives `importer_margin + delta`, clamped to `[0, total collateral]`. The desk receives the rest, so the two payouts always add up to the collateral held.
