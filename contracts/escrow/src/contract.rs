@@ -35,12 +35,13 @@ pub struct EquatorEscrowContract;
 
 #[contractimpl]
 impl EquatorEscrowContract {
-    /// One-time setup: stores the admin, the allowlisted USDC token and the
-    /// oracle. Panics if called again.
-    pub fn initialize(env: Env, admin: Address, usdc_token: Address, oracle: Address) {
+    /// Constructor: runs exactly once, atomically with deployment, and stores
+    /// the admin, the allowlisted USDC token and the oracle. Because it is part
+    /// of the deploy transaction, nobody can front-run the setup, and the host
+    /// rejects any later call to `__constructor`.
+    pub fn __constructor(env: Env, admin: Address, usdc_token: Address, oracle: Address) {
         let storage = env.storage().instance();
         assert!(!storage.has(&DataKey::Admin), "Already initialized");
-        admin.require_auth();
 
         storage.set(&DataKey::Admin, &admin);
         storage.set(&DataKey::UsdcToken, &usdc_token);
