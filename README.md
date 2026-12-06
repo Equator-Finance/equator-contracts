@@ -69,6 +69,19 @@ Every state transition publishes one event. The topic is `(Symbol, contract_id: 
 | `settled` | `settle_forward` | `Settled` (with `settlement_rate`, `payout_importer`, `payout_desk`) |
 | `cancelled` | `cancel_forward` | `Cancelled` (the importer margin has been refunded) |
 
+### Configuration (admin)
+
+The contract is set up once with `initialize(admin, usdc_token, oracle)`, which stores the values in instance storage; a second call panics. `create_forward` reads the USDC token and the oracle from this configuration instead of taking them as arguments, and rejects any `currency_pair` that is not allowlisted. `settle_forward` requires the currently configured oracle.
+
+| Function | Auth | Event topic | Event data |
+| --- | --- | --- | --- |
+| `initialize(admin, usdc_token, oracle)` | `admin` | `(init,)` | `(admin, usdc_token, oracle)` |
+| `set_oracle(oracle)` | admin | `(oracle,)` | `oracle` |
+| `set_currency_pair(pair, supported)` | admin | `(pair, pair)` | `supported: bool` |
+| `set_admin(new_admin)` | admin | `(admin,)` | `new_admin` |
+
+Read-only: `get_admin`, `get_usdc_token`, `get_oracle`, `is_supported_pair(pair)`. Indexers should only decode events whose first topic is one of the four lifecycle symbols above as `ForwardContract`.
+
 ### Settlement math and rounding
 
 `P&L delta = notional_usd * (settlement_rate - strike_rate) / strike_rate`. The importer receives `importer_margin + delta`, clamped to `[0, total collateral]`. The desk receives the rest, so the two payouts always add up to the collateral held.

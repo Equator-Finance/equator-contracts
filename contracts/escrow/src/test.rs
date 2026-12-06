@@ -25,12 +25,15 @@ fn test_full_ndf_lifecycle() {
     let token_admin_client = token::StellarAssetClient::new(&env, &sac);
     let token_client = token::Client::new(&env, &sac);
 
+    let currency_pair = String::from_str(&env, "NGN/USD");
+    client.initialize(&admin, &sac, &oracle);
+    client.set_currency_pair(&currency_pair, &true);
+
     // Mint initial balances (10,000 USDC each with 7 decimals)
     let initial_balance = 10_000_0000000i128;
     token_admin_client.mint(&importer, &initial_balance);
     token_admin_client.mint(&desk, &initial_balance);
 
-    let currency_pair = String::from_str(&env, "NGN/USD");
     let notional = 100_000_0000000i128; // $100,000 notional
     let strike_rate = 1500_0000u128;   // 1500 NGN/USD
     let importer_margin = 1_000_0000000i128; // $1,000 collateral
@@ -40,8 +43,6 @@ fn test_full_ndf_lifecycle() {
     // 1. Importer creates forward contract
     let id = client.create_forward(
         &importer,
-        &sac,
-        &oracle,
         &currency_pair,
         &notional,
         &strike_rate,
@@ -103,6 +104,7 @@ struct Setup {
     client: EquatorEscrowContractClient<'static>,
     token: token::Client<'static>,
     sac: Address,
+    admin: Address,
     importer: Address,
     desk: Address,
     oracle: Address,
@@ -122,19 +124,19 @@ fn setup() -> Setup {
     let importer = Address::generate(&env);
     let desk = Address::generate(&env);
     let oracle = Address::generate(&env);
-    let sac = env.register_stellar_asset_contract(admin);
+    let sac = env.register_stellar_asset_contract(Address::generate(&env));
+    client.initialize(&admin, &sac, &oracle);
+    client.set_currency_pair(&String::from_str(&env, "NGN/USD"), &true);
     let minter = token::StellarAssetClient::new(&env, &sac);
     minter.mint(&importer, &(10 * MARGIN));
     minter.mint(&desk, &(10 * MARGIN));
     let token = token::Client::new(&env, &sac);
-    Setup { env, escrow, client, token, sac, importer, desk, oracle }
+    Setup { env, escrow, client, token, sac, admin, importer, desk, oracle }
 }
 
 fn create(s: &Setup, notional: i128, strike: u128, maturity_in: u64) -> u64 {
     s.client.create_forward(
         &s.importer,
-        &s.sac,
-        &s.oracle,
         &String::from_str(&s.env, "NGN/USD"),
         &notional,
         &strike,
@@ -150,7 +152,12 @@ fn escrow_events(s: &Setup) -> std::vec::Vec<(soroban_sdk::Vec<soroban_sdk::Val>
         .all()
         .iter()
         .filter(|(contract, _, _)| *contract == s.escrow)
-        .map(|(_, topics, data)| (topics, data.into_val(&s.env)))
+        // Forward lifecycle events only; config events (init, pair, ...) carry other data.
+        .filter_map(|(_, topics, data)| {
+            <crate::types::ForwardContract as soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>::try_from_val(&s.env, &data)
+                .ok()
+                .map(|fwd| (topics, fwd))
+        })
         .collect()
 }
 
@@ -367,4 +374,154 @@ fn test_forward_and_instance_ttl_cover_maturity_plus_buffer() {
 
     assert!(escrow_live_until(&s, &ScVal::U64(id)) >= expected);
     assert!(escrow_live_until(&s, &ScVal::LedgerKeyContractInstance) >= expected);
+}
+
+// ---- #2 (contracts): initialize / admin configuration ----
+
+use soroban_sdk::testutils::{AuthorizedFunction, AuthorizedInvocation, MockAuth, MockAuthInvoke};
+use soroban_sdk::{Symbol, Val, Vec as SorobanVec};
+
+/// Asserts the last call required exactly the admin's auth for `function(args)`.
+fn assert_admin_auth(s: &Setup, function: &str, args: SorobanVec<Val>) {
+    assert_eq!(
+        s.env.auths(),
+        std::vec![(
+            s.admin.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    s.escrow.clone(),
+                    Symbol::new(&s.env, function),
+                    args,
+                )),
+                sub_invocations: std::vec![],
+            }
+        )]
+    );
+}
+
+#[test]
+fn test_initialize_stores_config() {
+    let s = setup();
+    assert_eq!(s.client.get_admin(), s.admin);
+    assert_eq!(s.client.get_usdc_token(), s.sac);
+    assert_eq!(s.client.get_oracle(), s.oracle);
+    assert!(s.client.is_supported_pair(&String::from_str(&s.env, "NGN/USD")));
+    assert!(!s.client.is_supported_pair(&String::from_str(&s.env, "ARS/USD")));
+}
+
+#[test]
+#[should_panic(expected = "Already initialized")]
+fn test_double_initialize_panics() {
+    let s = setup();
+    let other = Address::generate(&s.env);
+    s.client.initialize(&other, &other, &other);
+}
+
+#[test]
+#[should_panic(expected = "Not initialized")]
+fn test_create_forward_before_initialize_panics() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let escrow = env.register_contract(None, EquatorEscrowContract);
+    let client = EquatorEscrowContractClient::new(&env, &escrow);
+    client.create_forward(
+        &Address::generate(&env),
+        &String::from_str(&env, "NGN/USD"),
+        &NOTIONAL,
+        &STRIKE,
+        &MARGIN,
+        &(env.ledger().timestamp() + NINETY_DAYS),
+    );
+}
+
+#[test]
+#[should_panic(expected = "Unsupported currency pair")]
+fn test_unsupported_currency_pair_is_rejected() {
+    let s = setup();
+    s.client.create_forward(
+        &s.importer,
+        &String::from_str(&s.env, "ARS/USD"),
+        &NOTIONAL,
+        &STRIKE,
+        &MARGIN,
+        &(s.env.ledger().timestamp() + NINETY_DAYS),
+    );
+}
+
+#[test]
+fn test_forward_uses_configured_token_and_oracle() {
+    let s = setup();
+    let id = create(&s, NOTIONAL, STRIKE, NINETY_DAYS);
+    let fwd = s.client.get_forward(&id).unwrap();
+    assert_eq!(fwd.usdc_token, s.sac);
+    assert_eq!(fwd.oracle_address, s.oracle);
+    assert_eq!(s.token.balance(&s.escrow), MARGIN);
+}
+
+#[test]
+fn test_removed_pair_is_no_longer_supported() {
+    let s = setup();
+    let pair = String::from_str(&s.env, "NGN/USD");
+    s.client.set_currency_pair(&pair, &false);
+    assert!(!s.client.is_supported_pair(&pair));
+}
+
+#[test]
+fn test_set_oracle_requires_admin() {
+    let s = setup();
+    let new_oracle = Address::generate(&s.env);
+    s.client.set_oracle(&new_oracle);
+    assert_admin_auth(&s, "set_oracle", (new_oracle.clone(),).into_val(&s.env));
+    assert_eq!(s.client.get_oracle(), new_oracle);
+}
+
+#[test]
+fn test_set_currency_pair_requires_admin() {
+    let s = setup();
+    let pair = String::from_str(&s.env, "ARS/USD");
+    s.client.set_currency_pair(&pair, &true);
+    assert_admin_auth(&s, "set_currency_pair", (pair.clone(), true).into_val(&s.env));
+    assert!(s.client.is_supported_pair(&pair));
+}
+
+#[test]
+fn test_set_admin_requires_admin() {
+    let s = setup();
+    let new_admin = Address::generate(&s.env);
+    s.client.set_admin(&new_admin);
+    assert_admin_auth(&s, "set_admin", (new_admin.clone(),).into_val(&s.env));
+    assert_eq!(s.client.get_admin(), new_admin);
+}
+
+/// Every setter fails when only a non-admin has signed.
+#[test]
+fn test_setters_reject_non_admin() {
+    let s = setup();
+    let attacker = Address::generate(&s.env);
+    let pair = String::from_str(&s.env, "ARS/USD");
+
+    let mock = |fn_name: &'static str, args: SorobanVec<Val>| {
+        s.env.mock_auths(&[MockAuth {
+            address: &attacker,
+            invoke: &MockAuthInvoke {
+                contract: &s.escrow,
+                fn_name,
+                args,
+                sub_invokes: &[],
+            },
+        }]);
+    };
+
+    mock("set_oracle", (attacker.clone(),).into_val(&s.env));
+    assert!(s.client.try_set_oracle(&attacker).is_err());
+
+    mock("set_currency_pair", (pair.clone(), true).into_val(&s.env));
+    assert!(s.client.try_set_currency_pair(&pair, &true).is_err());
+
+    mock("set_admin", (attacker.clone(),).into_val(&s.env));
+    assert!(s.client.try_set_admin(&attacker).is_err());
+
+    assert_eq!(s.client.get_oracle(), s.oracle);
+    assert_eq!(s.client.get_admin(), s.admin);
+    assert!(!s.client.is_supported_pair(&pair));
 }
