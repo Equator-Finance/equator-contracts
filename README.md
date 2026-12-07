@@ -139,8 +139,8 @@ equator-contracts/
 ### Phase 1: Core NDF Escrow & Settlement Engine
 * **Goal:** Deliver a secure, bilateral USDC-settled NDF contract without external protocol dependencies.
 * **Key Tasks & Deliverables:**
-  * **Data Structures:** Define `ForwardContract`, `MarginAccount`, `ContractStatus` (`Created`, `Funded`, `Settled`, `Defaulted`).
-  * **Escrow Methods:** Implement `create_forward()`, `lock_margin()`, `settle_at_maturity()`, and `cancel_expired()`.
+  * **Data Structures:** ✅ `ForwardContract`, `ContractStatus` and the `DataKey` config keys (admin, USDC token, oracle, allowlisted pairs).
+  * **Escrow Methods:** ✅ `create_forward()`, `fund_desk_margin()`, `settle_forward()` and `cancel_forward()`, plus the admin setters `set_currency_pair()`, `set_oracle()` and `set_admin()`. Deployed to testnet as `CASEFKAL7EM4KTACG65TYCSGTZ3X3J7YDZR5J4236DW3BWWGTTSHSFHY`.
   * **Oracle Interface:** Build basic rate-fetching interface connected to Soroban price feeds.
   * **Testing:** 100% test coverage using Cargo unit tests and Soroban environment mock testing.
 
