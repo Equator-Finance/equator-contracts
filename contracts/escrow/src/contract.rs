@@ -1,5 +1,5 @@
-use soroban_sdk::{contract, contractimpl, symbol_short, token, Address, Env, String, Symbol};
 use crate::types::{ContractStatus, DataKey, ForwardContract};
+use soroban_sdk::{contract, contractimpl, symbol_short, token, Address, Env, String, Symbol};
 
 const COUNTER_KEY: Symbol = symbol_short!("COUNTER");
 
@@ -48,7 +48,8 @@ impl EquatorEscrowContract {
         storage.set(&DataKey::Oracle, &oracle);
         extend_instance_ttl(&env);
 
-        env.events().publish((symbol_short!("init"),), (admin, usdc_token, oracle));
+        env.events()
+            .publish((symbol_short!("init"),), (admin, usdc_token, oracle));
     }
 
     /// Admin-only: replace the oracle that is allowed to settle forwards.
@@ -69,7 +70,8 @@ impl EquatorEscrowContract {
             env.storage().instance().remove(&key);
         }
         extend_instance_ttl(&env);
-        env.events().publish((symbol_short!("pair"), currency_pair), supported);
+        env.events()
+            .publish((symbol_short!("pair"), currency_pair), supported);
     }
 
     /// Admin-only: hand the admin role to a new address.
@@ -115,7 +117,9 @@ impl EquatorEscrowContract {
 
         // Parameter & Sanity Validations
         assert!(
-            env.storage().instance().has(&DataKey::Pair(currency_pair.clone())),
+            env.storage()
+                .instance()
+                .has(&DataKey::Pair(currency_pair.clone())),
             "Unsupported currency pair"
         );
         check_forward_terms(notional_usd, strike_rate);
@@ -131,7 +135,11 @@ impl EquatorEscrowContract {
         env.storage().persistent().set(&COUNTER_KEY, &contract_id);
         // Keep the counter live long after the newest forward (capped at the network maximum).
         let counter_ttl = capped_ttl(&env, TTL_BUFFER_LEDGERS * 12);
-        env.storage().persistent().extend_ttl(&COUNTER_KEY, counter_ttl.saturating_sub(TTL_TOP_UP_WINDOW), counter_ttl);
+        env.storage().persistent().extend_ttl(
+            &COUNTER_KEY,
+            counter_ttl.saturating_sub(TTL_TOP_UP_WINDOW),
+            counter_ttl,
+        );
 
         // Lock importer's USDC margin in escrow contract
         let token_client = token::Client::new(&env, &usdc_token);
@@ -162,7 +170,8 @@ impl EquatorEscrowContract {
         save_forward(&env, &forward);
 
         // Notify off-chain indexers that the forward was Created (#7)
-        env.events().publish((symbol_short!("created"), contract_id), forward);
+        env.events()
+            .publish((symbol_short!("created"), contract_id), forward);
         contract_id
     }
 
@@ -178,9 +187,19 @@ impl EquatorEscrowContract {
         extend_instance_ttl(&env);
         let mut forward = load_forward(&env, contract_id);
 
-        assert_eq!(forward.status, ContractStatus::Created, "Contract is not in Created state");
-        assert!(market_maker_margin > 0, "Market maker margin must be positive");
-        assert!(market_maker != forward.importer, "Market maker cannot be the importer");
+        assert_eq!(
+            forward.status,
+            ContractStatus::Created,
+            "Contract is not in Created state"
+        );
+        assert!(
+            market_maker_margin > 0,
+            "Market maker margin must be positive"
+        );
+        assert!(
+            market_maker != forward.importer,
+            "Market maker cannot be the importer"
+        );
 
         // Update state before token transfer (Checks-Effects-Interactions)
         forward.market_maker = market_maker.clone();
@@ -196,10 +215,15 @@ impl EquatorEscrowContract {
 
         // Lock desk's USDC margin
         let token_client = token::Client::new(&env, &forward.usdc_token);
-        token_client.transfer(&market_maker, &env.current_contract_address(), &market_maker_margin);
+        token_client.transfer(
+            &market_maker,
+            &env.current_contract_address(),
+            &market_maker_margin,
+        );
 
         // Notify off-chain indexers that the forward is now Active
-        env.events().publish((symbol_short!("activated"), contract_id), forward);
+        env.events()
+            .publish((symbol_short!("activated"), contract_id), forward);
     }
 
     /// Settle forward contract at maturity using the oracle exchange rate
@@ -212,7 +236,11 @@ impl EquatorEscrowContract {
         let oracle: Address = read_config(&env, &DataKey::Oracle);
         oracle.require_auth();
 
-        assert_eq!(forward.status, ContractStatus::Active, "Contract is not Active");
+        assert_eq!(
+            forward.status,
+            ContractStatus::Active,
+            "Contract is not Active"
+        );
         assert!(
             env.ledger().timestamp() >= forward.maturity_timestamp,
             "Maturity timestamp not yet reached"
@@ -237,14 +265,23 @@ impl EquatorEscrowContract {
         let token_client = token::Client::new(&env, &forward.usdc_token);
 
         if payout_importer > 0 {
-            token_client.transfer(&env.current_contract_address(), &forward.importer, &payout_importer);
+            token_client.transfer(
+                &env.current_contract_address(),
+                &forward.importer,
+                &payout_importer,
+            );
         }
         if payout_desk > 0 {
-            token_client.transfer(&env.current_contract_address(), &forward.market_maker, &payout_desk);
+            token_client.transfer(
+                &env.current_contract_address(),
+                &forward.market_maker,
+                &payout_desk,
+            );
         }
 
         // Notify off-chain indexers that the forward has Settled
-        env.events().publish((symbol_short!("settled"), contract_id), forward);
+        env.events()
+            .publish((symbol_short!("settled"), contract_id), forward);
     }
 
     /// Cancel un-matched contract before funding and refund Importer margin
@@ -253,17 +290,26 @@ impl EquatorEscrowContract {
         let mut forward = load_forward(&env, contract_id);
 
         forward.importer.require_auth();
-        assert_eq!(forward.status, ContractStatus::Created, "Cannot cancel non-Created contract");
+        assert_eq!(
+            forward.status,
+            ContractStatus::Created,
+            "Cannot cancel non-Created contract"
+        );
 
         // Update state BEFORE external transfer
         forward.status = ContractStatus::Cancelled;
         save_forward(&env, &forward);
 
         let token_client = token::Client::new(&env, &forward.usdc_token);
-        token_client.transfer(&env.current_contract_address(), &forward.importer, &forward.importer_margin);
+        token_client.transfer(
+            &env.current_contract_address(),
+            &forward.importer,
+            &forward.importer_margin,
+        );
 
         // Notify off-chain indexers that the forward was Cancelled (#7)
-        env.events().publish((symbol_short!("cancelled"), contract_id), forward);
+        env.events()
+            .publish((symbol_short!("cancelled"), contract_id), forward);
     }
 
     /// Retrieve an existing forward contract by ID
@@ -282,7 +328,10 @@ pub fn check_forward_terms(notional_usd: i128, strike_rate: u128) {
     assert!(notional_usd > 0, "Notional must be positive");
     assert!(notional_usd <= MAX_NOTIONAL, "Notional exceeds the maximum");
     assert!(strike_rate > 0, "Strike rate must be positive");
-    assert!(strike_rate <= MAX_STRIKE_RATE, "Strike rate exceeds the maximum");
+    assert!(
+        strike_rate <= MAX_STRIKE_RATE,
+        "Strike rate exceeds the maximum"
+    );
 }
 
 /// NDF settlement payouts `(importer, desk)` for a settlement rate (#9).
@@ -310,7 +359,9 @@ pub fn settlement_payouts(
     assert!(strike_rate > 0, "Invalid zero strike rate");
     assert!(settlement_rate > 0, "Settlement rate must be positive");
     // settlement * 10 >= strike  <=>  settlement >= ceil(strike / 10); no product can overflow.
-    let below_max = strike_rate.checked_mul(MAX_RATE_FACTOR).is_none_or(|max| settlement_rate <= max);
+    let below_max = strike_rate
+        .checked_mul(MAX_RATE_FACTOR)
+        .is_none_or(|max| settlement_rate <= max);
     assert!(
         below_max && settlement_rate >= strike_rate.div_ceil(MAX_RATE_FACTOR),
         "Settlement rate is outside the allowed range of the strike"
@@ -318,16 +369,25 @@ pub fn settlement_payouts(
 
     let strike = i128::try_from(strike_rate).expect("Strike rate exceeds i128");
     let settlement = i128::try_from(settlement_rate).expect("Settlement rate exceeds i128");
-    let diff = settlement.checked_sub(strike).expect("Rate difference overflow");
+    let diff = settlement
+        .checked_sub(strike)
+        .expect("Rate difference overflow");
     let payout_delta = notional_usd
         .checked_mul(diff)
         .expect("Settlement amount overflow")
         .div_euclid(strike); // strike > 0, so this is floor division
 
-    let total_collateral = importer_margin.checked_add(desk_margin).expect("Total collateral overflow");
-    let payout_importer = importer_margin
-        .checked_add(payout_delta)
-        .map_or(if payout_delta < 0 { 0 } else { total_collateral }, |r| r.clamp(0, total_collateral));
+    let total_collateral = importer_margin
+        .checked_add(desk_margin)
+        .expect("Total collateral overflow");
+    let payout_importer = importer_margin.checked_add(payout_delta).map_or(
+        if payout_delta < 0 {
+            0
+        } else {
+            total_collateral
+        },
+        |r| r.clamp(0, total_collateral),
+    );
     (payout_importer, total_collateral - payout_importer)
 }
 
@@ -341,7 +401,9 @@ fn require_admin(env: &Env) {
 }
 
 fn extend_instance_ttl(env: &Env) {
-    env.storage().instance().extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND_TO);
+    env.storage()
+        .instance()
+        .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND_TO);
 }
 
 /// A TTL no longer than the network allows for one extension.
@@ -352,22 +414,31 @@ fn capped_ttl(env: &Env, ledgers: u32) -> u32 {
 /// Keeps a forward, and the contract instance, live until maturity plus a
 /// buffer; terminal forwards keep only the buffer, for indexers and audits.
 fn extend_forward_ttl(env: &Env, forward: &ForwardContract) {
-    let live = matches!(forward.status, ContractStatus::Created | ContractStatus::Funded | ContractStatus::Active);
+    let live = matches!(
+        forward.status,
+        ContractStatus::Created | ContractStatus::Funded | ContractStatus::Active
+    );
     let mut ledgers = TTL_BUFFER_LEDGERS as u64;
     if live {
-        let seconds = forward.maturity_timestamp.saturating_sub(env.ledger().timestamp());
+        let seconds = forward
+            .maturity_timestamp
+            .saturating_sub(env.ledger().timestamp());
         ledgers += seconds.div_ceil(LEDGER_SECONDS);
     }
     let extend_to = capped_ttl(env, u32::try_from(ledgers).unwrap_or(u32::MAX));
     let threshold = extend_to.saturating_sub(TTL_TOP_UP_WINDOW);
-    env.storage().persistent().extend_ttl(&forward.contract_id, threshold, extend_to);
+    env.storage()
+        .persistent()
+        .extend_ttl(&forward.contract_id, threshold, extend_to);
     // The contract instance (and its code) must outlive the forward too, or
     // settlement would fail on an archived contract after a quiet period.
     env.storage().instance().extend_ttl(threshold, extend_to);
 }
 
 fn save_forward(env: &Env, forward: &ForwardContract) {
-    env.storage().persistent().set(&forward.contract_id, forward);
+    env.storage()
+        .persistent()
+        .set(&forward.contract_id, forward);
     extend_forward_ttl(env, forward);
 }
 

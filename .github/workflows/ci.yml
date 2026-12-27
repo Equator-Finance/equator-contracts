@@ -19,12 +19,40 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
 
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Run contract unit tests
         run: cargo test --workspace
 
       - name: Build Soroban WASM target
         run: cargo build --target wasm32-unknown-unknown --release
+
+      - name: Optimize WASM and check size budget
+        env:
+          WASM_BUDGET_BYTES: "65536"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binaryen
+          mkdir -p artifacts
+          wasm-opt -Oz --enable-bulk-memory \
+            target/wasm32-unknown-unknown/release/equator_escrow.wasm \
+            -o artifacts/equator_escrow.wasm
+          size=$(stat -c%s artifacts/equator_escrow.wasm)
+          echo "Optimized WASM: $size bytes (budget $WASM_BUDGET_BYTES)"
+          test "$size" -le "$WASM_BUDGET_BYTES"
+
+      - name: Upload optimized WASM
+        uses: actions/upload-artifact@v4
+        with:
+          name: equator-escrow-wasm
+          path: artifacts/equator_escrow.wasm
+          if-no-files-found: error
