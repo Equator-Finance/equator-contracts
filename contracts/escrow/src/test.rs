@@ -32,14 +32,14 @@ fn test_full_ndf_lifecycle() {
     client.set_currency_pair(&currency_pair, &true);
 
     // Mint initial balances (10,000 USDC each with 7 decimals)
-    let initial_balance = 10_000_0000000i128;
+    let initial_balance = 100_000_000_000_i128;
     token_admin_client.mint(&importer, &initial_balance);
     token_admin_client.mint(&desk, &initial_balance);
 
-    let notional = 100_000_0000000i128; // $100,000 notional
+    let notional = 1_000_000_000_000_i128; // $100,000 notional
     let strike_rate = 1500_0000u128; // 1500 NGN/USD
-    let importer_margin = 1_000_0000000i128; // $1,000 collateral
-    let desk_margin = 1_000_0000000i128; // $1,000 collateral
+    let importer_margin = 10_000_000_000_i128; // $1,000 collateral
+    let desk_margin = 10_000_000_000_i128; // $1,000 collateral
     let maturity_time = env.ledger().timestamp() + 86400 * 90; // 90 days
 
     // 1. Importer creates forward contract
@@ -119,8 +119,8 @@ struct Setup {
     oracle: Address,
 }
 
-const MARGIN: i128 = 1_000_0000000;
-const NOTIONAL: i128 = 100_000_0000000;
+const MARGIN: i128 = 10_000_000_000;
+const NOTIONAL: i128 = 1_000_000_000_000;
 const STRIKE: u128 = 1500_0000;
 const NINETY_DAYS: u64 = 86400 * 90;
 
@@ -344,7 +344,7 @@ fn test_payouts_always_sum_to_total_collateral() {
         1500_0000,
         1500_0001,
         1650_0000,
-        15000_0000,
+        150_000_000,
     ] {
         let (importer, desk) = settlement_payouts(NOTIONAL, STRIKE, rate, MARGIN, 3 * MARGIN);
         assert!(importer >= 0 && desk >= 0);
