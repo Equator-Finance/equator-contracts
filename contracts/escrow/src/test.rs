@@ -3,9 +3,9 @@
 extern crate std;
 
 use super::*;
+use crate::types::ContractStatus;
 use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
 use soroban_sdk::{symbol_short, token, Address, Env, IntoVal, String};
-use crate::types::ContractStatus;
 
 #[test]
 fn test_full_ndf_lifecycle() {
@@ -18,7 +18,9 @@ fn test_full_ndf_lifecycle() {
     let oracle = Address::generate(&env);
 
     // Register mock SAC token
-    let sac = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let sac = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
     let token_admin_client = token::StellarAssetClient::new(&env, &sac);
     let token_client = token::Client::new(&env, &sac);
 
@@ -35,9 +37,9 @@ fn test_full_ndf_lifecycle() {
     token_admin_client.mint(&desk, &initial_balance);
 
     let notional = 100_000_0000000i128; // $100,000 notional
-    let strike_rate = 1500_0000u128;   // 1500 NGN/USD
+    let strike_rate = 1500_0000u128; // 1500 NGN/USD
     let importer_margin = 1_000_0000000i128; // $1,000 collateral
-    let desk_margin = 1_000_0000000i128;     // $1,000 collateral
+    let desk_margin = 1_000_0000000i128; // $1,000 collateral
     let maturity_time = env.ledger().timestamp() + 86400 * 90; // 90 days
 
     // 1. Importer creates forward contract
@@ -51,7 +53,10 @@ fn test_full_ndf_lifecycle() {
     );
 
     assert_eq!(id, 1u64);
-    assert_eq!(token_client.balance(&importer), initial_balance - importer_margin);
+    assert_eq!(
+        token_client.balance(&importer),
+        initial_balance - importer_margin
+    );
     assert_eq!(token_client.balance(&contract_id), importer_margin);
 
     // 2. OTC Desk funds margin
@@ -59,7 +64,10 @@ fn test_full_ndf_lifecycle() {
     // `events().all()` only holds the events of the last call, so read them first.
     let activated_events = env.events().all();
     assert_eq!(token_client.balance(&desk), initial_balance - desk_margin);
-    assert_eq!(token_client.balance(&contract_id), importer_margin + desk_margin);
+    assert_eq!(
+        token_client.balance(&contract_id),
+        importer_margin + desk_margin
+    );
 
     let fwd = client.get_forward(&id).unwrap();
     assert_eq!(fwd.status, ContractStatus::Active);
@@ -123,7 +131,9 @@ fn setup() -> Setup {
     let importer = Address::generate(&env);
     let desk = Address::generate(&env);
     let oracle = Address::generate(&env);
-    let sac = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
+    let sac = env
+        .register_stellar_asset_contract_v2(Address::generate(&env))
+        .address();
     let escrow = env.register(EquatorEscrowContract, (&admin, &sac, &oracle));
     let client = EquatorEscrowContractClient::new(&env, &escrow);
     client.set_currency_pair(&String::from_str(&env, "NGN/USD"), &true);
@@ -131,7 +141,17 @@ fn setup() -> Setup {
     minter.mint(&importer, &(10 * MARGIN));
     minter.mint(&desk, &(10 * MARGIN));
     let token = token::Client::new(&env, &sac);
-    Setup { env, escrow, client, token, sac, admin, importer, desk, oracle }
+    Setup {
+        env,
+        escrow,
+        client,
+        token,
+        sac,
+        admin,
+        importer,
+        desk,
+        oracle,
+    }
 }
 
 fn create(s: &Setup, notional: i128, strike: u128, maturity_in: u64) -> u64 {
@@ -149,7 +169,12 @@ fn create(s: &Setup, notional: i128, strike: u128, maturity_in: u64) -> u64 {
 /// contract call (token transfers and config events excluded). Since
 /// soroban-sdk 22, `events().all()` only holds the last top-level call's
 /// events, so read them straight after the call under test.
-fn escrow_events(s: &Setup) -> std::vec::Vec<(soroban_sdk::Vec<soroban_sdk::Val>, crate::types::ForwardContract)> {
+fn escrow_events(
+    s: &Setup,
+) -> std::vec::Vec<(
+    soroban_sdk::Vec<soroban_sdk::Val>,
+    crate::types::ForwardContract,
+)> {
     s.env
         .events()
         .all()
@@ -179,7 +204,10 @@ fn test_events_for_each_state_transition() {
     s.client.fund_desk_margin(&id, &s.desk, &MARGIN);
     let events = escrow_events(&s);
     assert_eq!(events.len(), 1, "fund_desk_margin emits exactly one event");
-    assert_eq!(events[0].0, (symbol_short!("activated"), id).into_val(&s.env));
+    assert_eq!(
+        events[0].0,
+        (symbol_short!("activated"), id).into_val(&s.env)
+    );
     assert_eq!(events[0].1.status, ContractStatus::Active);
 
     s.env.ledger().with_mut(|li| li.timestamp += NINETY_DAYS);
@@ -201,7 +229,10 @@ fn test_cancel_emits_cancelled_event_and_refunds() {
     s.client.cancel_forward(&id);
     let events = escrow_events(&s);
     assert_eq!(events.len(), 1, "cancel_forward emits exactly one event");
-    assert_eq!(events[0].0, (symbol_short!("cancelled"), id).into_val(&s.env));
+    assert_eq!(
+        events[0].0,
+        (symbol_short!("cancelled"), id).into_val(&s.env)
+    );
     assert_eq!(events[0].1.status, ContractStatus::Cancelled);
     assert_eq!(events[0].1.importer_margin, MARGIN);
     assert_eq!(s.token.balance(&s.importer), 10 * MARGIN);
@@ -238,7 +269,10 @@ fn test_forward_survives_past_default_ttl_and_settles() {
     advance_days_with_token_activity(&s, 90);
 
     s.client.settle_forward(&id, &1650_0000u128);
-    assert_eq!(s.client.get_forward(&id).unwrap().status, ContractStatus::Settled);
+    assert_eq!(
+        s.client.get_forward(&id).unwrap().status,
+        ContractStatus::Settled
+    );
     assert_eq!(s.token.balance(&s.escrow), 0);
 
     // The counter is kept live too, so new forwards keep unique IDs.
@@ -255,29 +289,63 @@ fn test_settled_forward_stays_readable_for_the_buffer() {
 
     // 25 days later the settled record can still be read by indexers.
     advance_days_with_token_activity(&s, 25);
-    assert_eq!(s.client.get_forward(&id).unwrap().status, ContractStatus::Settled);
+    assert_eq!(
+        s.client.get_forward(&id).unwrap().status,
+        ContractStatus::Settled
+    );
 }
 
 // ---- #9: overflow-safe settlement math and rounding ----
 
-use crate::contract::{check_forward_terms, settlement_payouts, MAX_NOTIONAL, MAX_RATE_FACTOR, MAX_STRIKE_RATE};
+use crate::contract::{
+    check_forward_terms, settlement_payouts, MAX_NOTIONAL, MAX_RATE_FACTOR, MAX_STRIKE_RATE,
+};
 
 #[test]
 fn test_payouts_at_max_notional_and_strike_with_extreme_rates() {
     let margin = MAX_NOTIONAL / 2;
     // Highest allowed rate: the importer takes all collateral.
-    let up = settlement_payouts(MAX_NOTIONAL, MAX_STRIKE_RATE, MAX_STRIKE_RATE * MAX_RATE_FACTOR, margin, margin);
+    let up = settlement_payouts(
+        MAX_NOTIONAL,
+        MAX_STRIKE_RATE,
+        MAX_STRIKE_RATE * MAX_RATE_FACTOR,
+        margin,
+        margin,
+    );
     assert_eq!(up, (2 * margin, 0));
     // Lowest allowed rate: the desk takes all collateral.
-    let down = settlement_payouts(MAX_NOTIONAL, MAX_STRIKE_RATE, MAX_STRIKE_RATE / MAX_RATE_FACTOR, margin, margin);
+    let down = settlement_payouts(
+        MAX_NOTIONAL,
+        MAX_STRIKE_RATE,
+        MAX_STRIKE_RATE / MAX_RATE_FACTOR,
+        margin,
+        margin,
+    );
     assert_eq!(down, (0, 2 * margin));
     // Unchanged rate: each party gets its margin back.
-    assert_eq!(settlement_payouts(MAX_NOTIONAL, MAX_STRIKE_RATE, MAX_STRIKE_RATE, margin, margin), (margin, margin));
+    assert_eq!(
+        settlement_payouts(
+            MAX_NOTIONAL,
+            MAX_STRIKE_RATE,
+            MAX_STRIKE_RATE,
+            margin,
+            margin
+        ),
+        (margin, margin)
+    );
 }
 
 #[test]
 fn test_payouts_always_sum_to_total_collateral() {
-    for rate in [150_0000u128, 1000_0000, 1499_9999, 1500_0000, 1500_0001, 1650_0000, 15000_0000] {
+    for rate in [
+        150_0000u128,
+        1000_0000,
+        1499_9999,
+        1500_0000,
+        1500_0001,
+        1650_0000,
+        15000_0000,
+    ] {
         let (importer, desk) = settlement_payouts(NOTIONAL, STRIKE, rate, MARGIN, 3 * MARGIN);
         assert!(importer >= 0 && desk >= 0);
         assert_eq!(importer + desk, 4 * MARGIN, "rate {rate}");
@@ -310,7 +378,13 @@ fn test_huge_settlement_rate_is_rejected() {
 #[test]
 #[should_panic(expected = "Settlement rate is outside the allowed range of the strike")]
 fn test_tiny_settlement_rate_is_rejected() {
-    settlement_payouts(NOTIONAL, STRIKE, STRIKE / MAX_RATE_FACTOR - 1, MARGIN, MARGIN);
+    settlement_payouts(
+        NOTIONAL,
+        STRIKE,
+        STRIKE / MAX_RATE_FACTOR - 1,
+        MARGIN,
+        MARGIN,
+    );
 }
 
 // Bounds are checked on the pure function here; contract-level rejections
@@ -343,7 +417,6 @@ fn test_settle_at_max_notional_does_not_overflow() {
     let fwd = s.client.get_forward(&id).unwrap();
     assert_eq!((fwd.payout_importer, fwd.payout_desk), (2 * MARGIN, 0));
 }
-
 
 /// Ledger sequence until which the escrow's entry under `key` stays live, read
 /// from the ledger snapshot, so TTLs are asserted directly as well as by
@@ -409,14 +482,22 @@ fn test_initialize_stores_config() {
     assert_eq!(s.client.get_admin(), s.admin);
     assert_eq!(s.client.get_usdc_token(), s.sac);
     assert_eq!(s.client.get_oracle(), s.oracle);
-    assert!(s.client.is_supported_pair(&String::from_str(&s.env, "NGN/USD")));
-    assert!(!s.client.is_supported_pair(&String::from_str(&s.env, "ARS/USD")));
+    assert!(s
+        .client
+        .is_supported_pair(&String::from_str(&s.env, "NGN/USD")));
+    assert!(!s
+        .client
+        .is_supported_pair(&String::from_str(&s.env, "ARS/USD")));
 }
 
 #[test]
 fn test_constructor_emits_init_event() {
     let env = Env::default();
-    let (admin, token, oracle) = (Address::generate(&env), Address::generate(&env), Address::generate(&env));
+    let (admin, token, oracle) = (
+        Address::generate(&env),
+        Address::generate(&env),
+        Address::generate(&env),
+    );
     let escrow = env.register(EquatorEscrowContract, (&admin, &token, &oracle));
     let events = env.events().all();
     let (contract, topics, data) = events.last().unwrap();
@@ -448,7 +529,8 @@ fn test_constructor_cannot_be_called_again() {
 #[should_panic(expected = "Unsupported currency pair")]
 fn test_removed_pair_rejects_new_forwards() {
     let s = setup();
-    s.client.set_currency_pair(&String::from_str(&s.env, "NGN/USD"), &false);
+    s.client
+        .set_currency_pair(&String::from_str(&s.env, "NGN/USD"), &false);
     create(&s, NOTIONAL, STRIKE, NINETY_DAYS);
 }
 
@@ -476,12 +558,24 @@ fn test_settle_requires_currently_configured_oracle() {
         s.client.try_settle_forward(&id, &STRIKE)
     };
 
-    assert!(settle_as(&s.oracle).is_err(), "the old oracle can no longer settle");
-    assert!(settle_as(&s.importer).is_err(), "a party to the forward cannot settle");
-    assert_eq!(s.client.get_forward(&id).unwrap().status, ContractStatus::Active);
+    assert!(
+        settle_as(&s.oracle).is_err(),
+        "the old oracle can no longer settle"
+    );
+    assert!(
+        settle_as(&s.importer).is_err(),
+        "a party to the forward cannot settle"
+    );
+    assert_eq!(
+        s.client.get_forward(&id).unwrap().status,
+        ContractStatus::Active
+    );
 
     assert!(settle_as(&new_oracle).is_ok());
-    assert_eq!(s.client.get_forward(&id).unwrap().status, ContractStatus::Settled);
+    assert_eq!(
+        s.client.get_forward(&id).unwrap().status,
+        ContractStatus::Settled
+    );
 }
 
 #[test]
@@ -530,7 +624,11 @@ fn test_set_currency_pair_requires_admin() {
     let s = setup();
     let pair = String::from_str(&s.env, "ARS/USD");
     s.client.set_currency_pair(&pair, &true);
-    assert_admin_auth(&s, "set_currency_pair", (pair.clone(), true).into_val(&s.env));
+    assert_admin_auth(
+        &s,
+        "set_currency_pair",
+        (pair.clone(), true).into_val(&s.env),
+    );
     assert!(s.client.is_supported_pair(&pair));
 }
 
